@@ -8,6 +8,16 @@ providers:
     updateIntervalSeconds: 10
     allowUiUpdates: false
     options:
-      path: /var/lib/grafana/dashboards/mlx-monitoring
+      path: /var/lib/grafana/dashboards/cluster
       foldersFromFilesStructure: false
 
+  - name: mlx-monitoring
+    orgId: 1
+    folder: mlx-monitoring
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards/mlx-monitoring
+      foldersFromFilesStructure: false

@@ -1,0 +1,425 @@
+{
+  "id": null,
+  "title": "MLX Hardware Telemetry",
+  "tags": [
+    "cluster",
+    "hardware",
+    "mlx"
+  ],
+  "timezone": "Asia/Kolkata",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "5m",
+  "templating": {
+    "list": [
+      {
+        "name": "device",
+        "type": "query",
+        "datasource": "VictoriaMetrics",
+        "query": "label_values(mlx_hw_up, device)",
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": false,
+        "refresh": 1
+      },
+      {
+        "name": "node",
+        "type": "query",
+        "datasource": "VictoriaMetrics",
+        "query": "label_values(mlx_hw_up, node)",
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": false,
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "graph",
+      "title": "CPU Load Average",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_load1{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} load1",
+          "refId": "A"
+        },
+        {
+          "expr": "mlx_hw_load5{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} load5",
+          "refId": "B"
+        },
+        {
+          "expr": "mlx_hw_load15{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} load15",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\u26a1 Drilldown: Top 10 Process Profiler for ${__field.labels.device}",
+              "url": "/d/mlx-process-profiler?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\ud83c\udf10 Drilldown: Network & Thunderbolt Interconnect",
+              "url": "/d/mlx-network?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "CPU Count",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_cpu_count{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\u26a1 Drilldown: Top 10 Process Profiler for ${__field.labels.device}",
+              "url": "/d/mlx-process-profiler?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\ud83c\udf10 Drilldown: Network & Thunderbolt Interconnect",
+              "url": "/d/mlx-network?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Memory Used vs Total",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 14,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_mem_used_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} used",
+          "refId": "A"
+        },
+        {
+          "expr": "mlx_hw_mem_total_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} total",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "links": [
+            {
+              "title": "\u26a1 Drilldown: Top 10 Process Profiler for ${__field.labels.device}",
+              "url": "/d/mlx-process-profiler?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\ud83c\udf10 Drilldown: Network & Thunderbolt Interconnect",
+              "url": "/d/mlx-network?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Free Pages (Pressure)",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 14,
+        "y": 6,
+        "w": 10,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_mem_pressure{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "graph",
+      "title": "Disk Used vs Total",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 14,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_disk_used_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} used",
+          "refId": "A"
+        },
+        {
+          "expr": "mlx_hw_disk_total_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} total",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "GPU Memory (IOKit)",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 14,
+        "y": 12,
+        "w": 10,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_gpu_mem_used_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} used",
+          "refId": "A"
+        },
+        {
+          "expr": "mlx_hw_gpu_mem_alloc_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} alloc",
+          "refId": "B"
+        },
+        {
+          "expr": "mlx_hw_gpu_mem_total_bytes{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} total",
+          "refId": "C"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "links": [
+            {
+              "title": "\u26a1 Drilldown: Top 10 Process Profiler for ${__field.labels.device}",
+              "url": "/d/mlx-process-profiler?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\ud83c\udf10 Drilldown: Network & Thunderbolt Interconnect",
+              "url": "/d/mlx-network?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "CPU Temperature",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_cpu_temp_celsius{device=~\"$device\", node=~\"$node\"} or vector(0)",
+          "legendFormat": "{{device}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "links": [
+            {
+              "title": "\u26a1 Drilldown: Top 10 Process Profiler for ${__field.labels.device}",
+              "url": "/d/mlx-process-profiler?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\ud83c\udf10 Drilldown: Network & Thunderbolt Interconnect",
+              "url": "/d/mlx-network?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Uptime",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 8,
+        "y": 18,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_uptime_seconds{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Exporter Up",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 16,
+        "y": 18,
+        "w": 8,
+        "h": 6
+      },
+      "targets": [
+        {
+          "expr": "mlx_hw_up{device=~\"$device\", node=~\"$node\"}",
+          "legendFormat": "{{device}} / {{node}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1
+        }
+      }
+    }
+  ],
+  "uid": "mlx-hardware",
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mlx"
+      ],
+      "title": "MLX Dashboards",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Cluster Overview",
+      "tooltip": "Fleet-wide health and throughput",
+      "type": "link",
+      "url": "/d/mlx-overview"
+    },
+    {
+      "icon": "heart",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Device Health",
+      "tooltip": "Square tile matrix and fleet diagnostics",
+      "type": "link",
+      "url": "/d/mlx-device-health"
+    },
+    {
+      "icon": "server",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Device Detail",
+      "tooltip": "Per-device serving and hardware deep dive",
+      "type": "link",
+      "url": "/d/mlx-detail"
+    },
+    {
+      "icon": "bolt",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Hardware",
+      "tooltip": "CPU, GPU, RAM, Disk telemetry",
+      "type": "link",
+      "url": "/d/mlx-hardware"
+    },
+    {
+      "icon": "process",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Process Profiler",
+      "tooltip": "Top 10 CPU/RSS/Disk/Network/GPU consumers",
+      "type": "link",
+      "url": "/d/mlx-process-profiler"
+    },
+    {
+      "icon": "sitemap",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Network & TB4",
+      "tooltip": "Thunderbolt bridge & 10GbE network throughput",
+      "type": "link",
+      "url": "/d/mlx-network"
+    },
+    {
+      "icon": "cube",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "SBOM Inventory & Drift",
+      "tooltip": "Packages, paths, versions, and drift delta",
+      "type": "link",
+      "url": "/d/mlx-sbom-inventory"
+    },
+    {
+      "icon": "compass",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Opik Traces",
+      "tooltip": "LLM inference traces and token confidence",
+      "type": "link",
+      "url": "/d/mlx-opik"
+    },
+    {
+      "icon": "bell",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Alerts",
+      "tooltip": "Active cluster alerts and silences",
+      "type": "link",
+      "url": "/d/mlx-alerts"
+    }
+  ]
+}

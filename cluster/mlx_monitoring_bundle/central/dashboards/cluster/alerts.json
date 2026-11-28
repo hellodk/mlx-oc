@@ -1,0 +1,406 @@
+{
+  "id": null,
+  "title": "MLX Alerts",
+  "tags": [
+    "alerts",
+    "cluster",
+    "mlx"
+  ],
+  "timezone": "Asia/Kolkata",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "5m",
+  "templating": {
+    "list": [
+      {
+        "name": "device",
+        "type": "query",
+        "datasource": "VictoriaMetrics",
+        "query": "label_values(mlx_hw_up, device)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 1
+      },
+      {
+        "name": "severity",
+        "type": "custom",
+        "query": "critical,warning,info",
+        "options": [
+          {
+            "text": "All",
+            "value": "$__all",
+            "selected": true
+          },
+          {
+            "text": "critical",
+            "value": "critical",
+            "selected": false
+          },
+          {
+            "text": "warning",
+            "value": "warning",
+            "selected": false
+          },
+          {
+            "text": "info",
+            "value": "info",
+            "selected": false
+          }
+        ],
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false
+      },
+      {
+        "name": "alertname",
+        "type": "query",
+        "datasource": "VictoriaMetrics",
+        "query": "label_values(ALERTS, alertname)",
+        "includeAll": true,
+        "allValue": "MLX.*",
+        "multi": false,
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Critical Alerts",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "count(ALERTS{alertname=~\"$alertname\", device=~\"$device\", severity=\"critical\", alertstate=\"firing\"}) or vector(0)",
+          "legendFormat": "critical",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail",
+              "url": "/d/mlx-detail?var-device=${device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Warning Alerts",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "count(ALERTS{alertname=~\"$alertname\", device=~\"$device\", severity=\"warning\", alertstate=\"firing\"}) or vector(0)",
+          "legendFormat": "warning",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail",
+              "url": "/d/mlx-detail?var-device=${device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Total Active Firing Alerts",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "sum(ALERTS{alertname=~\"\", device=~\"\", severity=~\"\", alertstate=\"firing\"}) or vector(0)",
+          "legendFormat": "firing",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail",
+              "url": "/d/mlx-detail?var-device=${device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Affected Devices",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "expr": "count(count by (device) (ALERTS{alertname=~\"\", device=~\"\", severity=~\"\", alertstate=\"firing\"})) or vector(0)",
+          "legendFormat": "devices",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail",
+              "url": "/d/mlx-detail?var-device=${device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Active Alerts by Device",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "ALERTS{alertname=~\"$alertname\", device=~\"$device\", severity=~\"$severity\"}",
+          "legendFormat": "{{alertname}} {{severity}} {{device}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail for ${__field.labels.device}",
+              "url": "/d/mlx-detail?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "graph",
+      "title": "Alert State Over Time",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "expr": "ALERTS{alertname=~\"$alertname\", device=~\"$device\"}",
+          "legendFormat": "{{alertname}} {{device}} {{alertstate}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 2,
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail for ${__field.labels.device}",
+              "url": "/d/mlx-detail?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Active Alert Details",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "expr": "ALERTS{alertname=~\"$alertname\", device=~\"$device\", severity=~\"$severity\", alertstate=\"firing\"}",
+          "legendFormat": "{{alertname}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "links": [
+            {
+              "title": "\ud83d\udcca Drilldown: Per-Device Detail for ${__field.labels.device}",
+              "url": "/d/mlx-detail?var-device=${__field.labels.device}",
+              "targetBlank": false
+            },
+            {
+              "title": "\u26a1 Drilldown: Device Health Matrix",
+              "url": "/d/mlx-device-health?var-device=${__field.labels.device}",
+              "targetBlank": false
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "uid": "mlx-alerts",
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mlx"
+      ],
+      "title": "MLX Dashboards",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Cluster Overview",
+      "tooltip": "Fleet-wide health and throughput",
+      "type": "link",
+      "url": "/d/mlx-overview"
+    },
+    {
+      "icon": "heart",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Device Health",
+      "tooltip": "Square tile matrix and fleet diagnostics",
+      "type": "link",
+      "url": "/d/mlx-device-health"
+    },
+    {
+      "icon": "server",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Device Detail",
+      "tooltip": "Per-device serving and hardware deep dive",
+      "type": "link",
+      "url": "/d/mlx-detail"
+    },
+    {
+      "icon": "bolt",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Hardware",
+      "tooltip": "CPU, GPU, RAM, Disk telemetry",
+      "type": "link",
+      "url": "/d/mlx-hardware"
+    },
+    {
+      "icon": "process",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Process Profiler",
+      "tooltip": "Top 10 CPU/RSS/Disk/Network/GPU consumers",
+      "type": "link",
+      "url": "/d/mlx-process-profiler"
+    },
+    {
+      "icon": "sitemap",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Network & TB4",
+      "tooltip": "Thunderbolt bridge & 10GbE network throughput",
+      "type": "link",
+      "url": "/d/mlx-network"
+    },
+    {
+      "icon": "cube",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "SBOM Inventory & Drift",
+      "tooltip": "Packages, paths, versions, and drift delta",
+      "type": "link",
+      "url": "/d/mlx-sbom-inventory"
+    },
+    {
+      "icon": "compass",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Opik Traces",
+      "tooltip": "LLM inference traces and token confidence",
+      "type": "link",
+      "url": "/d/mlx-opik"
+    },
+    {
+      "icon": "bell",
+      "includeVars": true,
+      "keepTime": true,
+      "title": "Alerts",
+      "tooltip": "Active cluster alerts and silences",
+      "type": "link",
+      "url": "/d/mlx-alerts"
+    }
+  ]
+}
