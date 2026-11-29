@@ -665,8 +665,19 @@ class Bundle:
             "-promscrape.config", str(self.vmagent_config_rendered),
             "-promscrape.configCheckInterval", "30s",
         ]
+        headers = config_val(self.config, "VMAGENT_REMOTE_WRITE_HEADERS", "").strip()
+        token_file = config_val(self.config, "VMAGENT_BEARER_TOKEN_FILE", "").strip()
         for r_url in remote_write_urls:
             cmd += ["-remoteWrite.url", r_url]
+            if headers:
+                cmd += ["-remoteWrite.headers", headers]
+            if token_file:
+                cmd += ["-remoteWrite.bearerTokenFile", token_file]
+        compress_level = config_val(
+            self.config, "VMAGENT_VM_PROTO_COMPRESS_LEVEL", ""
+        ).strip()
+        if compress_level:
+            cmd += ["-remoteWrite.vmProtoCompressLevel", compress_level]
         cmd += ["-remoteWrite.maxDiskUsagePerURL", "10GB"]
         pq_dir = config_val(self.config, "VMAGENT_PERSISTENT_QUEUE", "")
         if pq_dir:

@@ -402,6 +402,20 @@ UPSTREAM_UP = Gauge(
     "mlx_up",
     "1 if the upstream mlx_lm server is reachable",
 )
+C_TOKEN_FALLBACK = Counter(
+    "mlx_token_count_fallback_total",
+    "Token counts that fell back to estimation instead of tokenizer/template exactness",
+    ["reason"],
+)
+C_REJECT = Counter(
+    "mlx_proxy_reject_total",
+    "Requests rejected by the proxy itself, by reason",
+    ["reason"],
+)
+G_LAST_REQUEST = Gauge(
+    "mlx_proxy_last_request_timestamp_seconds",
+    "Unix timestamp of the most recent proxied request (0 before the first)",
+)
 IN_FLIGHT = Gauge(
     "mlx_in_flight",
     "Chat completion requests currently being processed",
@@ -784,6 +798,27 @@ def strip_logprobs(resp_obj) -> bool:
     return removed
 
 
+def redact_messages(messages) -> list:
+    """Strip message content before handing payloads to third-party tracers."""
+    if not isinstance(messages, list):
+        return []
+    out = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            out.append("[redacted]")
+            continue
+        safe = dict(msg)
+        if "content" in safe:
+            safe["content"] = "[redacted]"
+        out.append(safe)
+    return out
+
+
+def redact_output(content) -> str:
+    """Replace completion text while preserving non-empty signal."""
+    return "[redacted]" if content else ""
+
+
 def sse_frames(resp_obj, fallback_model: str) -> list:
     choice = (resp_obj.get("choices") or [{}])[0]
     msg = choice.get("message") or {}
@@ -987,6 +1022,8 @@ class Proxy(BaseHTTPRequestHandler):
     metrics_path = "/metrics"
     logprobs_top = 0
     stream_sample = 0.0
+    quality_sample = 0.25
+    opik_capture_content = False
     low_conf_threshold = 0.5
     high_perplexity_threshold = 3.0
     max_prompt_tokens = 12000
@@ -1077,6 +1114,9 @@ class Proxy(BaseHTTPRequestHandler):
 
     def _reject(self, code, obj, model, kind):
         try:
+            err = obj.get("error", {}) if isinstance(obj, dict) else {}
+            reason = err.get("type") if isinstance(err, dict) and err.get("type") else f"http_{code}"
+            C_REJECT.labels(str(reason)).inc()
             ERRORS.labels(model, f"{code // 100}xx", kind).inc()
             payload = json.dumps(obj).encode("utf-8")
             self.send_response(code)
@@ -1113,6 +1153,7 @@ class Proxy(BaseHTTPRequestHandler):
                 self.wfile.write(payload)
             return
 
+        G_LAST_REQUEST.set(time.time())
         if self.headers.get("Transfer-Encoding"):
             self._reject(
                 400,
@@ -1174,6 +1215,7 @@ class Proxy(BaseHTTPRequestHandler):
         opik_trace = None
         opik_span = None
         lp_source = ""
+        sampled_quality = random.random() < self.quality_sample
         synth_sse = False
         kind = "chat"
         is_chat = self.command == "POST" and clean_path.endswith(
@@ -1275,7 +1317,7 @@ class Proxy(BaseHTTPRequestHandler):
 
                 if req.get("logprobs"):
                     lp_source = "client"
-                elif self.logprobs_top > 0:
+                elif self.logprobs_top > 0 and sampled_quality:
                     if not streaming:
                         lp_source = "injected"
                     elif self.stream_sample > 0 and random.random() < self.stream_sample:
@@ -1293,6 +1335,9 @@ class Proxy(BaseHTTPRequestHandler):
                 debug(f"invalid chat body metadata: {exc!r}", component="proxy")
             if _OPIK is not None and self.headers.get("X-Mlx-Trace", "1") != "0":
                 try:
+                    traced_messages = (
+                        messages if self.opik_capture_content else redact_messages(messages)
+                    )
                     opik_trace = _OPIK.trace(
                         name="mlx.chat.completions",
                         input={
@@ -1300,7 +1345,7 @@ class Proxy(BaseHTTPRequestHandler):
                             "stream": streaming,
                             "temperature": temperature,
                             "tools_provided": tools_provided,
-                            "messages": messages,
+                            "messages": traced_messages,
                         },
                     )
                     opik_span = opik_trace.span(
@@ -1313,7 +1358,7 @@ class Proxy(BaseHTTPRequestHandler):
                             "stream": streaming,
                             "temperature": temperature,
                             "tools_provided": tools_provided,
-                            "messages": messages,
+                            "messages": traced_messages,
                         },
                     )
                 except Exception as exc:
@@ -1546,8 +1591,11 @@ class Proxy(BaseHTTPRequestHandler):
                             )
                             prompt_tokens = len(tok.encode(templated_prompt).ids)
                             prompt_tokens_exact = True
-                    except Exception:
+                    except Exception as exc:
                         prompt_tokens_exact = False
+                        C_TOKEN_FALLBACK.labels("template_error").inc()
+                        degraded(f"chat template tokenisation failed ({exc!r})",
+                                 component="proxy")
                 if not prompt_tokens_exact:
                     if tok is not None:
                         try:
@@ -1555,11 +1603,17 @@ class Proxy(BaseHTTPRequestHandler):
                                 len(tok.encode(str(m.get("content", ""))).ids)
                                 for m in messages
                             )
-                        except Exception:
+                        except Exception as exc:
+                            C_TOKEN_FALLBACK.labels("tokenizer_error").inc()
+                            degraded(f"prompt tokenisation failed ({exc!r})",
+                                     component="proxy")
                             prompt_tokens = sum(
                                 len(str(m.get("content", "")).split()) for m in messages
                             )
                     else:
+                        C_TOKEN_FALLBACK.labels(
+                            "no_tokenizer" if tok is None else "no_chat_template"
+                        ).inc()
                         prompt_tokens = sum(
                             len(str(m.get("content", "")).split()) for m in messages
                         )
@@ -1570,10 +1624,14 @@ class Proxy(BaseHTTPRequestHandler):
                     try:
                         comp_tokens = len(tok.encode(combined_comp).ids)
                         comp_tokens_exact = True
-                    except Exception:
+                    except Exception as exc:
+                        C_TOKEN_FALLBACK.labels("completion_encode_error").inc()
+                        degraded(f"completion tokenisation failed ({exc!r})",
+                                 component="proxy")
                         comp_tokens = len(combined_comp.split())
                         TOKENS_ESTIMATED.labels(model, kind, "completion").inc(comp_tokens)
                 else:
+                    C_TOKEN_FALLBACK.labels("no_completion_tokenizer").inc()
                     comp_tokens = len(combined_comp.split())
                     TOKENS_ESTIMATED.labels(model, kind, "completion").inc(comp_tokens)
 
@@ -1622,14 +1680,20 @@ class Proxy(BaseHTTPRequestHandler):
                 TOOL_CALLS.labels(model, kind, t["name"], t["type"]).inc()
             TEMPERATURE.labels(model, kind).set(temperature)
 
-            risk, flagged = composite_risk(model, content, tools_provided, tool_calls)
+            if sampled_quality:
+                risk, flagged = composite_risk(model, content, tools_provided, tool_calls)
+            else:
+                risk, flagged = 0.0, False
             RISK.labels(model, kind).set(risk)
-            if kind != "eval":
+            if sampled_quality and kind != "eval":
                 RISK_HIST.labels(model).observe(risk)
                 if flagged:
                     FLAGS.labels(model).inc()
 
-            conf = score_confidence(lp_obj, self.low_conf_threshold) if lp_obj else {}
+            conf = (
+                score_confidence(lp_obj, self.low_conf_threshold)
+                if lp_obj and sampled_quality else {}
+            )
             if conf and kind != "eval":
                 PERPLEXITY.labels(model).set(conf["perplexity"])
                 PERPLEXITY_HIST.labels(model).observe(conf["perplexity"])
@@ -1727,7 +1791,7 @@ class Proxy(BaseHTTPRequestHandler):
                 try:
                     opik_span.update(
                         output={
-                            "content": content,
+                            "content": content if self.opik_capture_content else redact_output(content),
                             "tool_calls": tool_calls,
                             "usage": {
                                 "prompt_tokens": prompt_tokens,
@@ -1761,7 +1825,7 @@ class Proxy(BaseHTTPRequestHandler):
                 try:
                     opik_trace.update(
                         output={
-                            "content": content,
+                            "content": content if self.opik_capture_content else redact_output(content),
                             "tool_calls": tool_calls,
                             "usage": {
                                 "prompt_tokens": prompt_tokens,
@@ -1982,6 +2046,18 @@ def main():
         default=float(os.environ.get("MLX_LOGPROBS_STREAM_SAMPLE", "0.25")),
     )
     ap.add_argument(
+        "--quality-sample",
+        type=float,
+        default=float(os.environ.get("MLX_QUALITY_SAMPLE_RATE", "0.25")),
+        help="fraction of requests scored by heuristic quality signals",
+    )
+    ap.add_argument(
+        "--opik-capture-content",
+        action="store_true",
+        default=os.environ.get("MLX_OPIK_CAPTURE_CONTENT", "false").lower() == "true",
+        help="send raw prompt/completion text to Opik (default: redacted)",
+    )
+    ap.add_argument(
         "--low-confidence-threshold",
         type=float,
         default=float(os.environ.get("MLX_LOW_CONFIDENCE", "0.5")),
@@ -2068,6 +2144,8 @@ def main():
     Proxy.metrics_path = args.metrics_path
     Proxy.logprobs_top = max(0, min(10, args.logprobs))
     Proxy.stream_sample = max(0.0, min(1.0, args.logprobs_stream_sample))
+    Proxy.quality_sample = max(0.0, min(1.0, args.quality_sample))
+    Proxy.opik_capture_content = args.opik_capture_content
     Proxy.low_conf_threshold = args.low_confidence_threshold
     Proxy.high_perplexity_threshold = args.high_perplexity_threshold
     Proxy.strict_model = args.strict_model

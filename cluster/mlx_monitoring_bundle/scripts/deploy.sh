@@ -159,8 +159,34 @@ cmd_validate() {
     --nodes "${EDGE_DIR}/config/nodes.yml" "$@"
 }
 
+cmd_dry_run() {
+  local bundle="${1:-${BUNDLE_DIR}}"
+  info "dry run: validating rendered artifacts without writing files or starting services"
+  python3 -c '
+import os, sys
+from pathlib import Path
+import yaml
+bundle = Path(sys.argv[1])
+nodes = bundle / "edge" / "config" / "nodes.yml"
+if not nodes.exists():
+    nodes = nodes.with_name("nodes.yml.template")
+paths = [
+    nodes,
+    bundle / "edge" / "vmagent-edge" / "vmagent.yml",
+    bundle / "central" / "config" / "vmalert-rules.yml.template",
+    bundle / "central" / "config" / "vmalert-rules.yml",
+    bundle / "central" / "docker-compose.central.yml",
+]
+for path in paths:
+    yaml.safe_load(path.read_text(encoding="utf-8"))
+    print(f"dry run: validated {path.name}")
+monitor_dir = os.environ.get("MLX_MONITORING_DIR") or os.path.expanduser("~/mlx-monitoring")
+print("dry run: MLX_MONITORING_DIR=" + monitor_dir)
+' "${bundle}"
+}
+
 VMAGENT_VERSION="${VMAGENT_VERSION:-v1.155.0}"
-MLX_MONITORING_DIR="${HOME}/mlx-monitoring"
+MLX_MONITORING_DIR="${MLX_MONITORING_DIR:-${HOME}/mlx-monitoring}"
 
 _detect_vmagent_url() {
   local os_type arch version="${VMAGENT_VERSION}"
@@ -1316,6 +1342,57 @@ open(dst_path, 'w', encoding='utf-8').write(tpl)
 " "${tpl}" "${dst}" "${vm_url}"
 }
 
+render_vmalert_rules() {
+  local tpl="${CENTRAL_DIR}/config/vmalert-rules.yml.template"
+  local dst="${VMALERT_RULES_OUT:-${CENTRAL_DIR}/config/vmalert-rules.yml}"
+  local base_url="${RUNBOOK_BASE_URL:-}"
+  if [[ ! -f "${tpl}" ]]; then
+    return 0
+  fi
+
+  python3 -c '
+import sys
+from pathlib import Path
+tpl_path, dst_path, base_url = sys.argv[1:4]
+text = Path(tpl_path).read_text(encoding="utf-8")
+base_url = base_url.rstrip("/")
+if base_url:
+    text = text.replace("${RUNBOOK_BASE_URL}", base_url)
+else:
+    text = "\n".join(
+        line for line in text.splitlines() if "runbook:" not in line
+    ) + "\n"
+Path(dst_path).write_text(text, encoding="utf-8")
+' "${tpl}" "${dst}" "${base_url}"
+}
+
+cmd_pin_images() {
+  _require_cmds python3 skopeo
+  local out="${IMAGE_DIGESTS_OUT:-${CENTRAL_DIR}/config/image-digests.env}"
+  local tmp="${out}.tmp"
+  local image digest var
+  : > "${tmp}"
+  while IFS= read -r image; do
+    [[ -z "${image}" ]] && continue
+    digest="$(skopeo inspect --format '{{.Digest}}' "docker://${image}")" \
+      || die "could not resolve digest for ${image}"
+    [[ "${digest}" == sha256:* ]] || die "unexpected digest for ${image}: ${digest}"
+    var="$(printf '%s' "${image}" | tr -cs '[:alnum:]' '_' | tr '[:lower:]' '[:upper:]')"
+    printf 'MLX_IMAGE_%s=%s@%s\n' "${var}" "${image}" "${digest}" >> "${tmp}"
+  done < <(python3 -c '
+import sys, yaml
+compose = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+images = []
+for svc in compose.get("services", {}).values():
+    image = svc.get("image")
+    if isinstance(image, str) and image not in images:
+        images.append(image)
+print("\n".join(images))
+' "${CENTRAL_DIR}/docker-compose.central.yml")
+  mv "${tmp}" "${out}"
+  info "wrote resolved image digests to ${out}"
+}
+
 _write_central_env() {
   local env_file="$1"
   local g_user="$2"
@@ -1566,6 +1643,7 @@ cmd_central() {
   ensure_central_env
   render_alertmanager_config
   render_grafana_datasource_config
+  render_vmalert_rules
   cd "${CENTRAL_DIR}"
 
   local compose_args=(-f docker-compose.central.yml)
@@ -2269,7 +2347,10 @@ Usage:
   ./scripts/deploy.sh reinstall-reuse [target]    clean & reinstall fresh keeping existing configs
   ./scripts/deploy.sh reinstall-recreate [target] clean & reinstall fresh with new configuration from scratch
   ./scripts/deploy.sh edge [start|daemon|stop|status] [node_id]  manage edge services
-  ./scripts/deploy.sh validate                    validate edge configuration
+  ./scripts/deploy.sh validate [--dry-run]        validate edge configuration (dry-run renders without writes)
+  ./scripts/deploy.sh setup-edge [--dry-run] ...  render/validate artifacts without writing or starting services
+  ./scripts/deploy.sh render-rules                render vmalert rules from RUNBOOK_BASE_URL
+  ./scripts/deploy.sh pin-images                  resolve registry image digests into config/image-digests.env
   ./scripts/deploy.sh central [--opik]            deploy central Docker/Podman stack
 
 Clean & Reinstall targets:
@@ -2305,12 +2386,27 @@ main() {
       ;;
   esac
 
+  local dry_run=0
+  case "${1:-}" in
+    validate|setup-edge)
+      for arg in "$@"; do
+        [[ "${arg}" == "--dry-run" ]] && dry_run=1
+      done
+      ;;
+  esac
+  if [[ "${dry_run}" -eq 1 ]]; then
+    cmd_dry_run
+    return 0
+  fi
+
   # Ensure working copy is updated before any operation
   _ensure_git_latest
 
   case "${1:-}" in
     validate)   shift; cmd_validate "$@" ;;
     setup-edge) shift; cmd_setup_edge "$@" ;;
+    render-rules|render-vmalert) shift; render_vmalert_rules ;;
+    pin-images) shift; cmd_pin_images ;;
     doctor)     shift; cmd_diagnostics doctor "$@" ;;
     review-central) shift; cmd_diagnostics review-central "$@" ;;
     review-edge) shift; cmd_diagnostics review-edge "$@" ;;

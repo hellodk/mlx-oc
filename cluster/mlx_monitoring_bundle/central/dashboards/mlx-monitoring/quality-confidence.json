@@ -2,7 +2,7 @@
   "annotations": {
     "list": []
   },
-  "description": "Runtime logprob scores, token entropy, confidence distribution and canary evaluation",
+  "description": "Runtime heuristic logprob scores, token entropy, confidence distribution and canary evaluation. Scores are not calibrated factuality checks.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,

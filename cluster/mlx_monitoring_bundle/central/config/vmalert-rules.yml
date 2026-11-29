@@ -27,7 +27,6 @@ groups:
           No telemetry received from Device {{ $labels.device }} (target {{ $labels.instance }},
           serial {{ $labels.serial }}) for >3 minutes. Check network connectivity,
           the vmagent sidecar, or whether the device is powered off.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#device-silent"
 
     - alert: MLXMacbookSilent
       # Backwards-compatible alias for legacy monitoring scrapers.
@@ -39,7 +38,6 @@ groups:
       annotations:
         summary: "Device {{ $labels.device }} silent (legacy alias)"
         description: "Backwards-compatible alias for MLXDeviceSilent"
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#device-silent"
 
     - alert: MLXClusterSilent
       # Fires when no hardware scrape target is reporting at all across the cluster.
@@ -51,7 +49,6 @@ groups:
       annotations:
         summary: "All Devices silent / no telemetry reporting"
         description: "No hardware telemetry is reporting from any Device to central VictoriaMetrics."
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#macbook-silent"
 
   - name: mlx.hardware
     rules:
@@ -70,7 +67,6 @@ groups:
           {{ $labels.device }} (target {{ $labels.instance }}, serial
           {{ $labels.serial }}). The mlx_hw_telemetry process may have crashed
           or is not listening on :9102.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#hw-exporter-down"
 
     - alert: MLXGPUHighUtilization
       expr: mlx_hw_gpu_utilization_percent > 95
@@ -84,7 +80,6 @@ groups:
           GPU active residency has been above 95% for 10 minutes on Device
           {{ $labels.device }} ({{ $labels.macbook }}). Inference throughput may
           be throttled; check mlx_hw_gpu_power_milliwatts and thermal pressure.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#gpu-saturated"
 
     - alert: MLXThermalThrottling
       expr: mlx_hw_thermal_pressure > 0.7
@@ -99,7 +94,6 @@ groups:
           {{ $labels.device }} ({{ $labels.macbook }}). The chip is thermally
           throttling; expect lower inference throughput. Check ambient temp
           and airflow.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#thermal-throttling"
 
     - alert: MLXLoadHigh
       expr: mlx_hw_load15 > (mlx_hw_cpu_count * 0.9)
@@ -113,7 +107,6 @@ groups:
           15-minute load average ({{ $value }}) exceeds 90% of logical CPU
           count on Device {{ $labels.device }} ({{ $labels.macbook }}). Host may
           be oversubscribed.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#high-load"
 
     - alert: MLXMemoryPressureHigh
       # mlx_hw_mem_available_bytes is computed by the exporter using the
@@ -131,7 +124,6 @@ groups:
           physical RAM on Device {{ $labels.device }} ({{ $labels.macbook }}).
           The node is at risk of memory pressure killing the mlx_lm.server
           process.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#memory-pressure"
 
     - alert: MLXDiskFull
       expr: ((mlx_hw_disk_used_bytes / mlx_hw_disk_total_bytes) * 100) > 85
@@ -145,7 +137,6 @@ groups:
           Root volume is over 85% full on Device {{ $labels.device }}
           ({{ $labels.macbook }}). The model cache lives on the boot volume; a
           full disk will break downloads and KV cache.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#disk-full"
 
   - name: mlx.serving
     rules:
@@ -162,7 +153,6 @@ groups:
           {{ $labels.serial }}). Check the external supervisor
           (launchd/systemd), mlx_server_state, and mlx_server_last_exit_code
           on :9105/metrics.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#server-down"
 
     - alert: MLXServerNotReady
       expr: mlx_server_ready == 0 and mlx_server_up == 1
@@ -176,7 +166,6 @@ groups:
           Process is alive but /v1/models is not returning 200 on Device
           {{ $labels.device }} ({{ $labels.macbook }}). The model may still be
           loading or the server may be hung.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#server-not-ready"
 
     - alert: MLXModelNotLoaded
       expr: mlx_model_loaded == 0 and ignoring(model) mlx_server_ready == 1
@@ -190,7 +179,6 @@ groups:
           Server is ready but mlx_model_loaded is 0 for model {{ $labels.model }}
           on Device {{ $labels.device }}. The health probe never observed the
           model being served.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#model-not-loaded"
 
     - alert: MLXServerCrashLooping
       expr: increase(mlx_server_restarts_total[15m]) >= 3
@@ -204,7 +192,6 @@ groups:
           {{ $labels.device }} ({{ $labels.macbook }}). Query
           mlx_server_last_crash_reason{device="{{ $labels.device }}"} == 1
           and check server.log for the crash reason.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#crash-looping"
 
     - alert: MLXSupervisorExporterDown
       expr: up{job="mlx-supervisor"} == 0
@@ -218,7 +205,6 @@ groups:
           vmagent cannot scrape mlx_server_supervisor (:9105) on Device
           {{ $labels.device }} ({{ $labels.macbook }}). Server up/ready and
           crash-loop alerts may be stale until the exporter recovers.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#supervisor-down"
 
     - alert: MLXKVCacheExporterDown
       expr: up{job="mlx-kv"} == 0
@@ -231,7 +217,6 @@ groups:
         description: |
           vmagent cannot scrape mlx_kv_cache_agent (:9104) on Device
           {{ $labels.device }} ({{ $labels.macbook }}). KV cache metrics are stale.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#kv-exporter-down"
 
     - alert: MLXLogTailerDown
       expr: up{job="mlx-logtailer"} == 0
@@ -244,7 +229,6 @@ groups:
         description: |
           vmagent cannot scrape mlx_server_log_tailer (:9106) on Device
           {{ $labels.device }} ({{ $labels.macbook }}). OTLP log shipping is halted.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#logtailer-down"
 
     - alert: MLXProcessExporterDown
       expr: up{job="mlx-process"} == 0
@@ -257,7 +241,6 @@ groups:
         description: |
           vmagent cannot scrape mlx_process_telemetry (:9107) on Device
           {{ $labels.device }} ({{ $labels.macbook }}).
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#process-exporter-down"
 
     - alert: MLXSBOMExporterDown
       expr: up{job="mlx-sbom"} == 0
@@ -270,7 +253,6 @@ groups:
         description: |
           vmagent cannot scrape mlx_sbom_collector (:9108) on Device
           {{ $labels.device }} ({{ $labels.macbook }}).
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#sbom-exporter-down"
 
   - name: mlx.inference
     rules:
@@ -285,7 +267,6 @@ groups:
         description: |
           vmagent cannot scrape mlx_metrics_proxy on Device {{ $labels.device }} ({{ $labels.macbook }}).
           The proxy is not listening on :8080; clients cannot reach the server.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#proxy-down"
 
     - alert: MLXUpstreamDown
       expr: mlx_up == 0 and up{job="mlx-proxy"} == 1
@@ -298,7 +279,6 @@ groups:
         description: |
           The proxy (:8080) cannot reach the upstream mlx_lm.server on {{ $labels.device }}.
           Check that mlx_lm.server is listening and healthy.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#upstream-down"
 
     - alert: MLXThroughputDrop
       expr: (sum by (device, macbook) (rate(mlx_requests_total[5m])) < 0.1) and (sum by (device, macbook) (rate(mlx_requests_total[1h])) > 0)
@@ -313,7 +293,6 @@ groups:
           {{ $labels.device }} ({{ $labels.macbook }}). Either idle (expected
           overnight) or the serving path is degraded. Correlate with
           MLXServerDown / MLXProxyDown.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#throughput-drop"
 
     - alert: MLXTTFTHigh
       expr: histogram_quantile(0.95, rate(mlx_ttft_seconds_bucket[5m])) > 5
@@ -327,7 +306,6 @@ groups:
           95th-percentime time-to-first-token exceeds 5s on Device
           {{ $labels.device }} ({{ $labels.macbook }}). Check GPU utilization,
           memory pressure, and whether the model is evicted from cache.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#ttft-high"
 
     - alert: MLXGenerationSlow
       expr: histogram_quantile(0.95, rate(mlx_generation_seconds_bucket[5m])) > 60
@@ -341,7 +319,6 @@ groups:
           95th-percentime generation time exceeds 60s on Device
           {{ $labels.device }} ({{ $labels.macbook }}). Likely GPU/thermal throttling
           or KV cache pressure.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#generation-slow"
 
     - alert: MLXTokenRateLow
       expr: |
@@ -357,7 +334,6 @@ groups:
           Median token rate below 5 tok/s for active requests on Device {{ $labels.device }}
           ({{ $labels.macbook }}). Consistent with thermal throttling or a
           memory-bandwidth-bound generation.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#token-rate-low"
 
     - alert: MLXDecodeTokenRateLow
       expr: |
@@ -372,7 +348,6 @@ groups:
         description: |
           Autoregressive token generation speed has fallen below 5 tok/s for active
           requests on {{ $labels.device }}.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#decode-token-rate-low"
 
   - name: mlx.quality
     rules:
@@ -388,7 +363,6 @@ groups:
           Composite hallucination risk (repetition + refusal + hedging +
           ungrounded) is above 0.7 on Device {{ $labels.device }}
           ({{ $labels.macbook }}). Review recent completions for fabricated output.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#hallucination-high"
 
     - alert: MLXLowConfidence
       expr: mlx_token_confidence_mean < 0.5
@@ -402,7 +376,6 @@ groups:
           Mean per-token confidence is below 0.5 on Device {{ $labels.device }}
           ({{ $labels.macbook }}). The model is guessing on sampled tokens; check
           temperature and whether logprobs scoring coverage is adequate.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#low-confidence"
 
     - alert: MLXHighPerplexity
       expr: |
@@ -417,7 +390,6 @@ groups:
         description: |
           95th-percentile output perplexity exceeds 3 over active scored traffic
           on Device {{ $labels.device }}. Check sampling temperature and weights.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#high-perplexity"
 
     - alert: MLXHighTokenEntropy
       expr: |
@@ -431,7 +403,6 @@ groups:
         summary: "High p95 token entropy on {{ $labels.device }} ({{ $labels.model }}): {{ $value }} nats"
         description: |
           Token entropy p95 exceeds 1.5 nats on Device {{ $labels.device }}.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#high-entropy"
 
     - alert: MLXConfidenceCoverageZero
       expr: |
@@ -447,7 +418,6 @@ groups:
         description: |
           Requests are arriving on {{ $labels.device }} without logprobs scoring.
           Verify MLX_LOGPROBS > 0 and MLX_LOGPROBS_STREAM_SAMPLE > 0.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#confidence-coverage"
 
     - alert: MLXLowConfidenceRatioHigh
       expr: mlx_low_confidence_token_ratio > 0.3
@@ -460,7 +430,6 @@ groups:
         description: |
           Over 30% of scored tokens fall below the low-confidence threshold on
           Device {{ $labels.device }} ({{ $labels.macbook }}).
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#low-confidence-ratio"
 
   - name: mlx.kv
     rules:
@@ -475,7 +444,6 @@ groups:
         description: |
           KV cache utilization is above 85% on Device {{ $labels.device }}
           ({{ $labels.macbook }}). Expect prompt cache evictions and rising TTFT.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#kv-cache-full"
 
   - name: mlx.slo
     rules:
@@ -493,7 +461,6 @@ groups:
           5xx error rate over the last hour exceeds 5% on Device
           {{ $labels.device }} ({{ $labels.macbook }}). Investigate upstream
           failures, proxy rejections, and OOMs.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#error-budget"
 
   - name: mlx.sharding
     rules:
@@ -509,7 +476,6 @@ groups:
         description: |
           Fewer active shard ranks are reporting than expected world_size for
           {{ $labels.model }}. One or more cluster nodes lost its shard worker.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-rank-missing"
 
     - alert: MLXShardPeerUnreachable
       expr: mlx_shard_peer_up == 0
@@ -522,7 +488,6 @@ groups:
         description: |
           Interconnect peer check failed on Device {{ $labels.device }}. Distributed
           ring/pipeline forward passes will stall.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-peer-down"
 
     - alert: MLXShardPeerLatencyHigh
       expr: |
@@ -536,7 +501,6 @@ groups:
         description: |
           TCP connection establishment latency (SYN-ACK) to peer transport exceeds 50ms,
           indicating network transport congestion or degraded reachability to the peer rank.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-peer-latency-high"
 
     - alert: MLXShardPeerAppRTTHigh
       expr: |
@@ -551,7 +515,6 @@ groups:
           Application-level HTTP request/response RTT to peer service exceeds 100ms.
           High peer service latency may indicate host resource contention or network delay.
           Note: Probes external HTTP endpoint; does not measure MLX internal collective or ring communication latency.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-peer-app-rtt-high"
 
     - alert: MLXShardPeerAppDown
       expr: |
@@ -564,7 +527,6 @@ groups:
         summary: "Peer application service unreachable on {{ $labels.peer_ip }} (rank {{ $labels.peer_rank }})"
         description: |
           Peer host is network-reachable via TCP handshake, but application service endpoint is not responding.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-peer-app-down"
 
     - alert: MLXShardMemoryOverbudget
       expr: |
@@ -578,7 +540,6 @@ groups:
         description: |
           Actual GPU memory allocated exceeds 85% of total memory on {{ $labels.device }},
           leaving minimal headroom for KV cache and activations on this shard node.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-memory"
 
     - alert: MLXShardFilesIncomplete
       expr: |
@@ -593,7 +554,6 @@ groups:
         description: |
           Fewer safetensors files are present on disk than referenced in
           model.safetensors.index.json.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#shard-files"
 
   - name: mlx.accuracy
     rules:
@@ -608,7 +568,6 @@ groups:
         description: |
           Deterministic canary benchmark pass rate fell below 75% on
           {{ $labels.device }}.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#eval-accuracy"
 
     - alert: MLXJudgeCorrectnessLow
       expr: mlx_judge_score{criterion="correctness"} < 0.65
@@ -620,7 +579,6 @@ groups:
         summary: "Low online judge correctness on {{ $labels.device }} ({{ $labels.model }}): {{ $value }}"
         description: |
           Mean Opik judge correctness score dropped below 0.65.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#judge-correctness"
 
     - alert: MLXOverconfidentErrors
       expr: mlx_eval_calibration_ece > 0.25
@@ -633,4 +591,45 @@ groups:
         description: |
           Expected Calibration Error exceeds 0.25 on {{ $labels.device }}
           ({{ $labels.model }}): model confidence diverges from actual accuracy.
-        runbook: "https://docs.example.com/mlx-monitoring/runbook#calibration-ece"
+
+  - name: mlx.recording
+    rules:
+      - record: mlx:ttft:p95:5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, model) (rate(mlx_ttft_seconds_bucket[5m]))
+          )
+      - record: mlx:tokens:completion:rate5m
+        expr: sum by (model) (rate(mlx_tokens_completion_total[5m]))
+      - record: mlx:error_budget:ratio30d
+        expr: |
+          sum by (model) (rate(mlx_error_total[30d]))
+          / clamp_min(sum by (model) (rate(mlx_requests_total[30d])), 0.0001)
+
+  - name: mlx.central.disk
+    rules:
+      - alert: MLXCentralVMDiskLow
+        expr: |
+          vm_free_disk_space_bytes / clamp_min(vm_total_disk_space_bytes, 1) < 0.2
+        for: 10m
+        labels:
+          severity: critical
+          category: capacity
+          service: victoria-metrics
+        annotations:
+          summary: "VictoriaMetrics free disk below 20% on {{ $labels.instance }}"
+          description: "Central TSDB has less than 20% free disk. Increase the volume or shorten retention."
+      - alert: MLXClickHouseDiskLow
+        expr: |
+          node_filesystem_avail_bytes{mountpoint=~"/var/lib/clickhouse.*"}
+          / clamp_min(node_filesystem_size_bytes{mountpoint=~"/var/lib/clickhouse.*"}, 1)
+          < 0.1
+        for: 10m
+        labels:
+          severity: warning
+          category: capacity
+          service: clickhouse
+        annotations:
+          summary: "ClickHouse free disk below 10% on {{ $labels.instance }}"
+          description: "Requires node_exporter filesystem metrics for the central host. Prune Opik data or expand the volume."

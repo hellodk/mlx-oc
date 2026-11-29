@@ -3983,7 +3983,342 @@ def test_components_inventory_and_deploy_ports_verification():
     assert "8089" in deploy_sh
 
 
+def test_deploy_dry_run_respects_monitoring_dir_override(tmp_path):
+    """--dry-run validates artifacts without creating dirs, venvs or processes."""
+    import os
+    import subprocess
 
+    deploy_sh = BUNDLE_DIR / "scripts" / "deploy.sh"
+    source = deploy_sh.read_text(encoding="utf8")
+    assert 'MLX_MONITORING_DIR="${MLX_MONITORING_DIR:-${HOME}/mlx-monitoring}"' in source
+    assert "cmd_dry_run" in source
+
+    mon_dir = tmp_path / "monitoring"
+    env = os.environ.copy()
+    env.update({"MLX_MONITORING_DIR": str(mon_dir), "SKIP_GIT_PULL": "1"})
+    cases = (
+        ["validate", "--dry-run"],
+        ["setup-edge", "--dry-run", "127.0.0.1", "model", "/models",
+         "http://127.0.0.1:8000"],
+    )
+    for args in cases:
+        proc = subprocess.run(
+            [str(deploy_sh), *args], env=env, capture_output=True, text=True,
+            timeout=60,
+        )
+        combined = proc.stdout + proc.stderr
+        assert proc.returncode == 0, f"{args} failed: {combined}"
+        assert "dry run" in combined.lower()
+
+    assert not mon_dir.exists()
+
+
+def test_dry_run_falls_back_to_nodes_template_in_clean_checkout(tmp_path):
+    """nodes.yml is gitignored; a checkout only has nodes.yml.template."""
+    import shutil
+
+    bundle = tmp_path / "bundle"
+    for rel in (
+        "edge/config/nodes.yml.template",
+        "edge/vmagent-edge/vmagent.yml",
+        "central/config/vmalert-rules.yml.template",
+        "central/config/vmalert-rules.yml",
+        "central/docker-compose.central.yml",
+    ):
+        dst = bundle / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(BUNDLE_DIR / rel, dst)
+
+    res = _run_deploy_bash(f'cmd_dry_run "{bundle}"')
+    combined = res.stdout + res.stderr
+    assert res.returncode == 0, combined
+    assert "validated nodes.yml.template" in combined
+
+
+def test_vmalert_runbook_urls_are_rendered_from_env(tmp_path):
+    """Runbook URLs come from RUNBOOK_BASE_URL; no placeholder is shipped."""
+    import os
+    import subprocess
+
+    import yaml as _yaml
+
+    deploy_sh = BUNDLE_DIR / "scripts" / "deploy.sh"
+    source = deploy_sh.read_text(encoding="utf8")
+    assert "render_vmalert_rules" in source
+    template = BUNDLE_DIR / "central" / "config" / "vmalert-rules.yml.template"
+    assert template.exists()
+    assert "${RUNBOOK_BASE_URL}" in template.read_text(encoding="utf8")
+    committed = (BUNDLE_DIR / "central" / "config" / "vmalert-rules.yml").read_text(
+        encoding="utf8"
+    )
+    assert "docs.example.com" not in committed
+
+    def render(base_url, out):
+        env = os.environ.copy()
+        env["SKIP_GIT_PULL"] = "1"
+        env["VMALERT_RULES_OUT"] = str(out)
+        env.pop("RUNBOOK_BASE_URL", None)
+        if base_url:
+            env["RUNBOOK_BASE_URL"] = base_url
+        proc = subprocess.run(
+            [str(deploy_sh), "render-rules"], env=env,
+            capture_output=True, text=True, timeout=60,
+        )
+        assert proc.returncode == 0, proc.stderr
+        text = out.read_text(encoding="utf8")
+        assert "docs.example.com" not in text
+        assert _yaml.safe_load(text)["groups"]
+        return text
+
+    with_base = render("https://runbooks.internal/mlx", tmp_path / "with.yml")
+    assert "https://runbooks.internal/mlx/mlx-monitoring/runbook#" in with_base
+    without_base = render("", tmp_path / "without.yml")
+    assert "runbook:" not in without_base
+
+
+def test_vmagent_remote_write_auth_and_compression_flags(tmp_path, monkeypatch):
+    """Remote-write auth and VM-protocol compression are env-driven."""
+    import mlx_monitoring_bundle as mb
+
+    bundle = mb.Bundle({
+        "MLX_DEVICE_ID": "mac-a",
+        "CENTRAL_VICTORIA_METRICS": "127.0.0.1:8428",
+        "VMAGENT_REMOTE_WRITE_HEADERS": "X-Scope-OrgID:mlx^^Authorization:Bearer token",
+        "VMAGENT_BEARER_TOKEN_FILE": "/etc/mlx/vm.token",
+        "VMAGENT_VM_PROTO_COMPRESS_LEVEL": "3",
+        "LOG_DIR": str(tmp_path / "logs"),
+        "PID_DIR": str(tmp_path / "pids"),
+        "EXPORTER_LOG_DIR": str(tmp_path / "logs"),
+    })
+    cmds = []
+    monkeypatch.setattr(bundle, "_render_vmagent_config", lambda: True)
+    monkeypatch.setattr(
+        bundle, "_spawn_process",
+        lambda name, cmd, **_kw: cmds.append(cmd) or 12345,
+    )
+    bundle.start_vmagent()
+    assert len(cmds) == 1
+    cmd = cmds[0]
+    assert "-remoteWrite.headers" in cmd
+    assert "X-Scope-OrgID:mlx^^Authorization:Bearer token" in cmd
+    assert "-remoteWrite.bearerTokenFile" in cmd
+    assert "/etc/mlx/vm.token" in cmd
+    assert "-remoteWrite.vmProtoCompressLevel" in cmd
+    assert "3" in cmd
+
+
+def test_pin_images_resolves_digests_without_committing_any():
+    """pin-images resolves registry digests at run time; no digest is hardcoded."""
+    source = (BUNDLE_DIR / "scripts" / "deploy.sh").read_text(encoding="utf8")
+    assert "cmd_pin_images" in source
+    assert "skopeo inspect" in source
+    assert "image-digests.env" in source
+    assert "@sha256:" not in source
+
+
+def test_recording_rules_cover_latency_throughput_and_error_budget():
+    """Both rule sets ship the same reusable recording rules."""
+    import yaml as _yaml
+
+    paths = (
+        BUNDLE_DIR / "central" / "config" / "vmalert-rules.yml",
+        REPO_ROOT / "observability" / "vmalert" / "rules.yml",
+    )
+    expected = {
+        "mlx:ttft:p95:5m",
+        "mlx:tokens:completion:rate5m",
+        "mlx:error_budget:ratio30d",
+    }
+    for path in paths:
+        data = _yaml.safe_load(path.read_text(encoding="utf8"))
+        records = {r["record"]: r["expr"] for g in data["groups"]
+                   for r in g.get("rules", []) if "record" in r}
+        assert expected <= set(records), f"{path}: {sorted(records)}"
+        assert "mlx_ttft_seconds_bucket" in records["mlx:ttft:p95:5m"]
+        assert "mlx_tokens_completion_total" in records["mlx:tokens:completion:rate5m"]
+        assert "mlx_error_total" in records["mlx:error_budget:ratio30d"]
+
+
+def test_central_disk_pressure_alerts_exist():
+    """Central TSDB and ClickHouse disk exhaustion must be alertable."""
+    text = (BUNDLE_DIR / "central" / "config" / "vmalert-rules.yml").read_text(
+        encoding="utf8"
+    )
+    assert "MLXCentralVMDiskLow" in text
+    assert "vm_free_disk_space_bytes" in text
+    assert "MLXClickHouseDiskLow" in text
+    assert "node_filesystem_avail_bytes" in text
+    readme = (BUNDLE_DIR / "README.md").read_text(encoding="utf8")
+    assert "30d" in readme
+
+
+def test_oncall_and_single_node_dashboards_are_provisioned():
+    """Add actionable fleet and per-device views to the provisioned set."""
+    import json
+
+    dashboards = BUNDLE_DIR / "central" / "dashboards"
+    oncall = dashboards / "cluster" / "oncall-executive.json"
+    single = dashboards / "mlx-monitoring" / "single-node.json"
+    for path in (oncall, single):
+        data = json.loads(path.read_text(encoding="utf8"))
+        assert data["panels"], f"{path} has no panels"
+        assert data.get("timezone") == "Asia/Kolkata"
+        assert data.get("refresh") == "5m"
+    oncall_text = oncall.read_text(encoding="utf8")
+    assert "ALERTS{" in oncall_text
+    assert "mlx:ttft:p95:5m" in oncall_text
+    single_text = single.read_text(encoding="utf8")
+    assert "$device" in single_text
+    assert "mlx_hw_up" in single_text
+
+
+def test_quality_dashboards_state_heuristic_caveats():
+    """Quality panels must not present heuristic scores as calibrated truth."""
+    paths = (
+        BUNDLE_DIR / "central" / "dashboards" / "cluster" / "quality.json",
+        BUNDLE_DIR / "central" / "dashboards" / "mlx-monitoring" /
+        "quality-confidence.json",
+    )
+    for path in paths:
+        text = path.read_text(encoding="utf8").lower()
+        assert "heuristic" in text
+        assert "not calibrated" in text
+
+
+def test_docs_cover_redaction_sampling_and_degradation():
+    """Operational docs must describe the new safety and freshness signals."""
+    readme = (BUNDLE_DIR / "README.md").read_text(encoding="utf8")
+    audit = (REPO_ROOT / "docs" / "METRIC_AUDIT_AND_TROUBLESHOOTING.md").read_text(
+        encoding="utf8"
+    )
+    for text in (readme, audit):
+        assert "MLX_OPIK_CAPTURE_CONTENT" in text
+        assert "MLX_QUALITY_SAMPLE_RATE" in text
+        assert "mlx_proxy_last_request_timestamp_seconds" in text
+        assert "Asia/Kolkata" in text
+
+
+def _series_value(text: str, name: str, **labels) -> float:
+    """Return the first sample value for a metric name and optional labels."""
+    for line in text.splitlines():
+        if line.startswith("#") or " " not in line:
+            continue
+        head, _, value = line.rpartition(" ")
+        metric = head.split("{", 1)[0]
+        if metric != name:
+            continue
+        if labels and not all(f'{k}="{v}"' in head for k, v in labels.items()):
+            continue
+        return float(value)
+    raise AssertionError(f"no sample for {name} {labels} in:\n{text}")
+
+
+def test_hw_powermetrics_failure_is_exposed_as_a_metric(monkeypatch):
+    """A sudo failure must not silently publish 0/NaN telemetry."""
+    import math
+    import subprocess
+    import sys
+
+    from prometheus_client import generate_latest
+
+    sys.path.insert(0, str(BUNDLE_DIR / "edge" / "exporters"))
+    import mlx_hw_telemetry as hw
+
+    class EmptyResult:
+        stdout = ""
+
+    monkeypatch.setattr(hw.sys, "platform", "darwin")
+    monkeypatch.setattr(hw, "NODE", "degradation-test")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: EmptyResult())
+    monkeypatch.setattr(hw, "_GPU_LOCK", hw.threading.Lock())
+    monkeypatch.setattr(hw, "_POWERMETRICS_LOCK", hw.threading.Lock())
+
+    assert math.isnan(hw._cpu_temp())
+    hw._gpu_power_stats()
+    text = generate_latest().decode()
+    assert _series_value(
+        text, "mlx_hw_powermetrics_available", node="degradation-test"
+    ) == 0.0
+    assert "mlx_hw_degraded_total" in text
+    assert "powermetrics_no_data" in text
+
+
+def test_hw_swap_usage_parses_sysctl_output(monkeypatch):
+    """Swap pressure is derived defensively from vm.swapusage when present."""
+    import sys
+
+    sys.path.insert(0, str(BUNDLE_DIR / "edge" / "exporters"))
+    import mlx_hw_telemetry as hw
+
+    monkeypatch.setattr(hw.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        hw, "_sysctl",
+        lambda name, default=None: (
+            "vm.swapusage: total = 1024.00M  used = 128.00M  free = 896.00M  (encrypted)"
+            if name == "vm.swapusage" else default
+        ),
+    )
+    assert hw._swap_usage_bytes() == 128 * 1024 * 1024
+
+    monkeypatch.setattr(hw, "_sysctl", lambda name, default=None: default)
+    assert hw._swap_usage_bytes() is None
+
+
+def test_kv_cache_parse_failure_is_exposed_as_a_metric(tmp_path, monkeypatch):
+    """A changed server log format must be visible, not published as zeros."""
+    import time
+    import sys
+
+    from prometheus_client import generate_latest
+
+    sys.path.insert(0, str(BUNDLE_DIR / "edge" / "exporters"))
+    import mlx_kv_cache_agent as kv
+
+    kv.G_LAST_PARSE.set(0.0)
+    broken = tmp_path / "server.log"
+    broken.write_text("Prompt Cache: format changed\n", encoding="utf8")
+    assert kv._read_cache_stats(str(broken)) == {}
+    text = generate_latest().decode()
+    assert _series_value(text, "mlx_kv_cache_stats_available") == 0.0
+    assert "mlx_kv_cache_parse_errors_total" in text
+    assert _series_value(text, "mlx_kv_cache_last_parse_timestamp_seconds") == 0.0
+
+    good = tmp_path / "good.log"
+    good.write_text("Prompt Cache: 2 sequences, 1.5 GB\n", encoding="utf8")
+    stats = kv._read_cache_stats(str(good))
+    assert stats["total"] == (2, 1.5 * 1024 ** 3)
+    text = generate_latest().decode()
+    assert _series_value(text, "mlx_kv_cache_stats_available") == 1.0
+    assert _series_value(text, "mlx_kv_cache_last_parse_timestamp_seconds") > 0
+
+
+def test_quality_sampling_default_is_documented_in_code():
+    """The quality heuristic default is lowered and no longer silently 1.0."""
+    source = (
+        BUNDLE_DIR / "edge" / "exporters" / "mlx_metrics_proxy.py"
+    ).read_text(encoding="utf8")
+    assert "quality_sample = 0.25" in source
+    assert "MLX_QUALITY_SAMPLE_RATE" in source
+
+
+def test_log_tailer_counts_unclassified_lines(monkeypatch):
+    """Unmatched lines get their own counter so format drift is detectable."""
+    import sys
+
+    from prometheus_client import generate_latest
+
+    sys.path.insert(0, str(BUNDLE_DIR / "edge" / "exporters"))
+    import mlx_server_log_tailer as lt
+
+    before = _series_value(
+        generate_latest().decode(), "mlx_log_tailer_unclassified_total"
+    )
+    severity, category = lt.classify("a brand new server log format")
+    assert (severity, category) == ("info", "other")
+    after = _series_value(
+        generate_latest().decode(), "mlx_log_tailer_unclassified_total"
+    )
+    assert after == before + 1
 
 
 

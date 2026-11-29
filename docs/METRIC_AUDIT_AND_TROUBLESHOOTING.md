@@ -436,3 +436,30 @@ Expected output:
 - **Panels**: `132`
 - **Query Targets**: `148` total (`147` returning data, `1` intentionally empty event-driven SBOM drift diff table)
 - **Empty Template Variables**: `0`
+
+---
+
+## 9. Safety, Sampling and Degradation Signals
+
+- **PII boundary**: Opik traces redact every message `content` and completion
+  `content` by default. `MLX_OPIK_CAPTURE_CONTENT=true` opts in to raw text;
+  token counts, model, timings, tool names and quality scores are always sent.
+- **Sampling**: `MLX_QUALITY_SAMPLE_RATE` (default `0.25`) controls how often
+  the proxy requests logprobs and computes `mlx_hallucination_risk`, confidence
+  and entropy. `MLX_LOGPROBS_STREAM_SAMPLE` controls de-streaming. These are
+  heuristic signals, not calibrated factuality checks.
+- **Freshness**: `mlx_proxy_last_request_timestamp_seconds` is exported by the
+  proxy. Compare with `time()` to detect a stale proxy or a broken vmagent scrape.
+- **Silent failures**: tokenizer/template fallbacks increment
+  `mlx_token_count_fallback_total{reason}`; proxy rejections increment
+  `mlx_proxy_reject_total{reason}`; powermetrics failures increment
+  `mlx_hw_degraded_total` and set `mlx_hw_powermetrics_available=0`; KV log-format
+  drift increments `mlx_kv_cache_parse_errors_total` and sets
+  `mlx_kv_cache_stats_available=0`; unmatched server-log lines increment
+  `mlx_log_tailer_unclassified_total`.
+- **Scrape path**: each exporter serves the same `/metrics` text format whether
+  it runs under compose, Kubernetes or standalone. vmagent scrapes those
+  endpoints and remote-writes them to central VictoriaMetrics; its own
+  `up`, queue and remote-write metrics are written through the same path.
+- **Timezone**: Grafana dashboards default to `Asia/Kolkata`. Backend storage
+  stays UTC; the UI performs the conversion.

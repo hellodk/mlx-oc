@@ -1,6 +1,7 @@
 {
   "id": null,
   "title": "MLX Quality & Confidence",
+  "description": "Heuristic and logprob-derived signals; these scores are not calibrated factuality checks.",
   "tags": [
     "cluster",
     "confidence",

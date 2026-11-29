@@ -9,6 +9,9 @@
 #   VMAGENT_MAX_SHARDS       -> remote_write queue max shards
 #   VMAGENT_QUEUE_CAPACITY   -> remote_write queue capacity
 #   VMAGENT_PERSISTENT_QUEUE -> persistent queue path (empty = in-memory only)
+#   VMAGENT_REMOTE_WRITE_HEADERS -> optional headers (e.g. 'X-Scope-OrgID:mlx^^Authorization:Bearer t')
+#   VMAGENT_BEARER_TOKEN_FILE  -> optional bearer token file path
+#   VMAGENT_VM_PROTO_COMPRESS_LEVEL -> optional VictoriaMetrics zstd level (-22..22)
 #
 # Note: remote_write is configured via vmagent CLI flags (-remoteWrite.url)
 # to ensure proper queue configuration. See mlx_monitoring_bundle.py start_vmagent().
