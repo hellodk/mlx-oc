@@ -160,14 +160,18 @@ cmd_validate() {
 }
 
 cmd_dry_run() {
+  local bundle="${1:-${BUNDLE_DIR}}"
   info "dry run: validating rendered artifacts without writing files or starting services"
   python3 -c '
 import os, sys
 from pathlib import Path
 import yaml
 bundle = Path(sys.argv[1])
+nodes = bundle / "edge" / "config" / "nodes.yml"
+if not nodes.exists():
+    nodes = nodes.with_name("nodes.yml.template")
 paths = [
-    bundle / "edge" / "config" / "nodes.yml",
+    nodes,
     bundle / "edge" / "vmagent-edge" / "vmagent.yml",
     bundle / "central" / "config" / "vmalert-rules.yml.template",
     bundle / "central" / "config" / "vmalert-rules.yml",
@@ -178,7 +182,7 @@ for path in paths:
     print(f"dry run: validated {path.name}")
 monitor_dir = os.environ.get("MLX_MONITORING_DIR") or os.path.expanduser("~/mlx-monitoring")
 print("dry run: MLX_MONITORING_DIR=" + monitor_dir)
-' "${BUNDLE_DIR}"
+' "${bundle}"
 }
 
 VMAGENT_VERSION="${VMAGENT_VERSION:-v1.155.0}"

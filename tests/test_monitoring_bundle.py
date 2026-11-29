@@ -4013,6 +4013,28 @@ def test_deploy_dry_run_respects_monitoring_dir_override(tmp_path):
     assert not mon_dir.exists()
 
 
+def test_dry_run_falls_back_to_nodes_template_in_clean_checkout(tmp_path):
+    """nodes.yml is gitignored; a checkout only has nodes.yml.template."""
+    import shutil
+
+    bundle = tmp_path / "bundle"
+    for rel in (
+        "edge/config/nodes.yml.template",
+        "edge/vmagent-edge/vmagent.yml",
+        "central/config/vmalert-rules.yml.template",
+        "central/config/vmalert-rules.yml",
+        "central/docker-compose.central.yml",
+    ):
+        dst = bundle / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(BUNDLE_DIR / rel, dst)
+
+    res = _run_deploy_bash(f'cmd_dry_run "{bundle}"')
+    combined = res.stdout + res.stderr
+    assert res.returncode == 0, combined
+    assert "validated nodes.yml.template" in combined
+
+
 def test_vmalert_runbook_urls_are_rendered_from_env(tmp_path):
     """Runbook URLs come from RUNBOOK_BASE_URL; no placeholder is shipped."""
     import os
