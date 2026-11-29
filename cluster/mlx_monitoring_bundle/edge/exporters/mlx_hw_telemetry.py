@@ -12,6 +12,7 @@ from environment variables - nothing is hardcoded.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import shutil
@@ -50,7 +51,18 @@ G_MEM_AVAILABLE = Gauge(
     ["node"],
 )
 G_MEM_PRESSURE = Gauge("mlx_hw_mem_pressure", "Free page count", ["node"])
+G_SWAP_USED = Gauge("mlx_hw_swap_used_bytes", "Swap space currently in use", ["node"])
 G_PAGE_SIZE = Gauge("mlx_hw_page_size_bytes", "Virtual memory page size", ["node"])
+G_POWERMETRICS_AVAILABLE = Gauge(
+    "mlx_hw_powermetrics_available",
+    "1 if powermetrics readings are available (requires passwordless sudo)",
+    ["node"],
+)
+C_DEGRADED = Counter(
+    "mlx_hw_degraded_total",
+    "Telemetry samples that could not be collected from their preferred source",
+    ["node", "metric", "reason"],
+)
 G_DISK_TOTAL = Gauge("mlx_hw_disk_total_bytes", "Root volume total size", ["node"])
 G_DISK_USED = Gauge("mlx_hw_disk_used_bytes", "Root volume used size", ["node"])
 G_WORKER_CPU = Gauge("mlx_worker_cpu_percent", "mlx_lm.server CPU %", ["node"])
@@ -149,6 +161,25 @@ def _sysctl(name: str, default=None):
     except Exception as exc:
         debug(f"sysctl {name} failed: {exc!r}, using default", component="hw")
         return default
+
+
+def _mark_degraded(metric: str, reason: str):
+    """Record an unavailable reading as a metric, not just a log line."""
+    C_DEGRADED.labels(NODE, metric, reason).inc()
+    G_POWERMETRICS_AVAILABLE.labels(NODE).set(0)
+
+
+def _swap_usage_bytes():
+    """Parse macOS swap usage; return None when the source is unavailable."""
+    if sys.platform != "darwin":
+        return None
+    raw = _sysctl("vm.swapusage", "") or ""
+    m = re.search(r"\bused\s*=\s*([\d.]+)([KMGTP]?)", raw, re.I)
+    if not m:
+        return None
+    mult = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3,
+            "T": 1024 ** 4, "P": 1024 ** 5}
+    return int(float(m.group(1)) * mult.get(m.group(2).upper(), 1))
 
 
 def _parse_page_size():
@@ -254,11 +285,14 @@ def _cpu_temp():
             m = re.search(r"(?:CPU die temperature|package.*temperature|temperature)\s*:\s*([\d.]+)",
                           line, re.I)
             if m:
+                G_POWERMETRICS_AVAILABLE.labels(NODE).set(1)
                 return float(m.group(1))
-        return 0.0
+        _mark_degraded("cpu_temp", "powermetrics_no_data")
+        return float("nan")
     except Exception as exc:
         degraded(f"CPU temperature unavailable (powermetrics/sudo): {exc!r}", component="hw")
-        return 0.0
+        _mark_degraded("cpu_temp", "powermetrics_error")
+        return float("nan")
 
 
 def _gpu_iokit_stats():
@@ -331,8 +365,14 @@ def _gpu_power_stats():
             m = re.search(r"ANE Power:\s*([\d.]+)\s*mW", line, re.I)
             if m:
                 ane_power = float(m.group(1))
+        if not any(math.isnan(v) is False for v in
+                   (gpu_power, pkg_power, cpu_power, ane_power)):
+            _mark_degraded("gpu_power", "powermetrics_no_data")
+        else:
+            G_POWERMETRICS_AVAILABLE.labels(NODE).set(1)
     except Exception as exc:
         degraded(f"GPU power stats unavailable (powermetrics/sudo): {exc!r}", component="hw")
+        _mark_degraded("gpu_power", "powermetrics_error")
     gmu, ga, gmt, gui = _gpu_iokit_stats()
     with _GPU_LOCK:
         _GPU_STATS = {
@@ -604,6 +644,7 @@ def _host_uptime_seconds() -> float:
 def _sample():
     load1, load5, load15 = os.getloadavg()
     mem = _mem_info()
+    swap_used = _swap_usage_bytes()
     disk = shutil.disk_usage("/")
     uptime = _host_uptime_seconds()
     cpu_temp = _cpu_temp()
@@ -648,6 +689,8 @@ def _sample():
         G_MEM_FREE.labels(NODE).set(mem["free"])
         G_MEM_AVAILABLE.labels(NODE).set(mem["available"])
         G_MEM_PRESSURE.labels(NODE).set(mem["free_pages"])
+        if swap_used is not None:
+            G_SWAP_USED.labels(NODE).set(swap_used)
         G_PAGE_SIZE.labels(NODE).set(mem["page_size"])
         G_DISK_TOTAL.labels(NODE).set(disk.total)
         G_DISK_USED.labels(NODE).set(disk.used)

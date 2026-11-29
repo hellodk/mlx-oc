@@ -1,0 +1,103 @@
+{
+  "id": null,
+  "uid": "mlx-single-node",
+  "title": "MLX Single Node",
+  "description": "Per-device view for one MacBook: readiness, serving health, quality and hardware availability.",
+  "tags": ["mlx", "single-node", "device", "diagnostics"],
+  "timezone": "Asia/Kolkata",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "5m",
+  "templating": {
+    "list": [
+      {
+        "name": "device",
+        "type": "query",
+        "datasource": "VictoriaMetrics",
+        "query": "label_values(mlx_hw_up, device)",
+        "includeAll": false,
+        "multi": false,
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Hardware Exporter Up",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"refId": "A", "expr": "mlx_hw_up{device=\"$device\"}"}
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Server Up",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"refId": "A", "expr": "mlx_server_up{device=\"$device\"}"}
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Powermetrics Available",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"refId": "A", "expr": "mlx_hw_powermetrics_available{device=\"$device\"}"}
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Proxy Signal Age (s)",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"refId": "A", "expr": "time() - mlx_proxy_last_request_timestamp_seconds{device=\"$device\"}"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "TTFT and Generation Time",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(mlx_ttft_seconds_bucket{device=\"$device\"}[5m])))", "legendFormat": "TTFT p95"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(mlx_generation_seconds_bucket{device=\"$device\"}[5m])))", "legendFormat": "generation p95"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Token Rate and Errors",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(mlx_tokens_completion_total{device=\"$device\"}[5m]))", "legendFormat": "tokens/s"},
+        {"refId": "B", "expr": "sum(rate(mlx_error_total{device=\"$device\"}[5m]))", "legendFormat": "errors/s"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Cache and Context",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "mlx_kv_cache_utilization{device=\"$device\"}", "legendFormat": "cache utilization"},
+        {"refId": "B", "expr": "mlx_context_utilization{device=\"$device\"}", "legendFormat": "context utilization"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Quality Signals (heuristic, not calibrated)",
+      "description": "These are heuristic/logprob-derived signals, not calibrated factuality checks.",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "mlx_hallucination_risk{device=\"$device\"}", "legendFormat": "risk"},
+        {"refId": "B", "expr": "mlx_confidence_scored{device=\"$device\"}", "legendFormat": "scored responses"}
+      ]
+    }
+  ]
+}

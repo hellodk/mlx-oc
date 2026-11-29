@@ -139,7 +139,7 @@ cluster/mlx_monitoring_bundle/
 │   │       ├── datasources.yaml                   # VictoriaMetrics datasource
 │   │       ├── datasources.yaml.template          # Datasource rendering template
 │   │       └── dashboards.yaml                    # Grafana file provisioning
-│   ├── dashboards/                                # 17 Grafana dashboards (device + IST + 5m)
+│   ├── dashboards/                                # 37 Grafana dashboards (18 cluster + 19 mlx-monitoring, IST + 5m)
 │   ├── Dockerfile.central                         # Self-contained central image build
 │   ├── .dockerignore                              # Container build secret/cache exclusions
 │   ├── .env.template                              # Central environment template
@@ -355,6 +355,32 @@ mismatches.
 (input/output/usage/metadata), hallucination quality feedback scores, and token
 confidence feedback scores. Requires `--opik-endpoint` and `opik>=1.4`.
 
+**Content redaction:** Opik traces are redacted by default. Raw prompt and
+completion text is sent only when `MLX_OPIK_CAPTURE_CONTENT=true` (or
+`--opik-capture-content`). Token counts, model, timing, tool names and quality
+scores are always retained. Do not enable content capture unless the Opik
+backend is inside your trust boundary.
+
+**Sampling and known limits:** `MLX_QUALITY_SAMPLE_RATE` defaults to `0.25`.
+`mlx_hallucination_risk`, confidence, perplexity and entropy are heuristic
+signals from logprobs and simple text rules, not calibrated factuality checks.
+`MLX_LOGPROBS_STREAM_SAMPLE` controls de-streaming for logprob collection.
+
+**Degradation signals:** Failures are now metrics, not log-only events:
+`mlx_token_count_fallback_total{reason}`, `mlx_proxy_reject_total{reason}`,
+`mlx_proxy_last_request_timestamp_seconds`, `mlx_hw_powermetrics_available`,
+`mlx_hw_degraded_total`, `mlx_kv_cache_stats_available`,
+`mlx_kv_cache_parse_errors_total`, `mlx_kv_cache_last_parse_timestamp_seconds`
+and `mlx_log_tailer_unclassified_total`. A scrape of each exporter `/metrics`
+plus vmagent's own `/metrics` is remote-written to central VictoriaMetrics;
+`deploy.sh review-vmagent` shows the rendered scrape jobs and queue state.
+
+**Timezone and retention:** Timestamps in Grafana default to IST
+(`Asia/Kolkata`); the backend stores UTC. VictoriaMetrics runs with
+`-retentionPeriod=30d`. Central disk-pressure alerts cover VictoriaMetrics
+(`vm_free_disk_space_bytes`) and, when host filesystem metrics are present,
+ClickHouse (`node_filesystem_avail_bytes` for `/var/lib/clickhouse`).
+
 ### Hardware Telemetry (`mlx_hw_telemetry.py`)
 
 Runs on each device, listens on `:9102`. Collects:
@@ -442,9 +468,12 @@ SSH. Collects: hostname (id), serial (`system_profiler`), IP, and optional
 
 ### Template Variables
 
-All 17 dashboards use a `$device` template variable (with dual `device` and
-legacy `macbook` labels set by `vmagent` `external_labels`). The variable
-queries `label_values(..., device)`.
+All 37 provisioned dashboards (18 in `central/dashboards/cluster/`, 19 in
+`central/dashboards/mlx-monitoring/`) use a `$device` template variable (with
+dual `device` and legacy `macbook` labels set by `vmagent` `external_labels`).
+The variable queries `label_values(..., device)`. The table below lists the
+core dashboards; additional reference and per-device dashboards live in the
+same two folders.
 
 | Variable | Type | Query |
 |----------|------|-------|
@@ -614,7 +643,7 @@ On the central server (supports both **Docker** and **Podman**):
 `deploy.sh central` will print the full list of container images to be pulled and prompt for explicit confirmation `(y/N)` before pulling or launching containers.
 
 **Web Endpoints:**
-- **Grafana**: `http://<central-ip>:3000` (provisioned with 17 pre-configured dashboards in IST)
+- **Grafana**: `http://<central-ip>:3000` (provisioned with 37 pre-configured dashboards in IST)
 - **VictoriaMetrics**: `http://<central-ip>:8428`
 - **vmalert**: `http://<central-ip>:8880`
 - **Alertmanager**: `http://<central-ip>:9093`

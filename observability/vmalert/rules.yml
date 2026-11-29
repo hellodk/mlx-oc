@@ -609,3 +609,18 @@ groups:
         annotations:
           summary: "Availability error budget exhausted for the window"
           description: "The 30-day 5xx error budget is fully consumed (burn rate {{ $value | printf \"%.2f\" }}). The service missed its 99.5% availability SLO for the current window."
+
+  - name: mlx-recording
+    rules:
+      - record: mlx:ttft:p95:5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le, model) (rate(mlx_ttft_seconds_bucket[5m]))
+          )
+      - record: mlx:tokens:completion:rate5m
+        expr: sum by (model) (rate(mlx_tokens_completion_total[5m]))
+      - record: mlx:error_budget:ratio30d
+        expr: |
+          sum by (model) (rate(mlx_error_total[30d]))
+          / clamp_min(sum by (model) (rate(mlx_requests_total[30d])), 0.0001)

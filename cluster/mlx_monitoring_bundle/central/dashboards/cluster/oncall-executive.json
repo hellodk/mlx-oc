@@ -1,0 +1,119 @@
+{
+  "id": null,
+  "uid": "mlx-oncall-executive",
+  "title": "MLX On-call Executive",
+  "description": "Fleet-level signal for incident triage: active alerts, request health, latency, and telemetry degradation.",
+  "tags": ["cluster", "oncall", "executive", "mlx"],
+  "timezone": "Asia/Kolkata",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "5m",
+  "templating": {
+    "list": [
+      {
+        "name": "device",
+        "type": "query",
+        "datasource": "VictoriaMetrics",
+        "query": "label_values(mlx_hw_up, device)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Critical Alerts Firing",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(ALERTS{alertname=~\"MLX.*\", device=~\"$device\", severity=\"critical\", alertstate=\"firing\"}) or vector(0)"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Warning Alerts Firing",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(ALERTS{alertname=~\"MLX.*\", device=~\"$device\", severity=\"warning\", alertstate=\"firing\"}) or vector(0)"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Oldest Proxy Reading (s)",
+      "description": "Freshness of proxy signals; a rising value means the proxy or vmagent scrape is stale.",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(time() - mlx_proxy_last_request_timestamp_seconds) or vector(0)"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Degradation Events",
+      "description": "Sum of parser fallbacks, unclassified log lines and unavailable powermetrics readings.",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(mlx_hw_degraded_total) or vector(0)) + (sum(mlx_kv_cache_parse_errors_total) or vector(0)) + (sum(mlx_log_tailer_unclassified_total) or vector(0))"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Active MLX Alerts",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 0, "y": 4, "w": 24, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ALERTS{alertname=~\"MLX.*\", device=~\"$device\", alertstate=\"firing\"}",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Fleet Request Rate",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 0, "y": 12, "w": 8, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(mlx_requests_total{device=~\"$device\"}[5m]))"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Fleet Error Rate",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 8, "y": 12, "w": 8, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(mlx_error_total{device=~\"$device\"}[5m]))"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 TTFT (recording rule)",
+      "description": "Computed by mlx:ttft:p95:5m; heuristic quality signals are not calibrated factuality checks.",
+      "datasource": "VictoriaMetrics",
+      "gridPos": {"x": 16, "y": 12, "w": 8, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "max(mlx:ttft:p95:5m{device=~\"$device\"})"}
+      ]
+    }
+  ]
+}

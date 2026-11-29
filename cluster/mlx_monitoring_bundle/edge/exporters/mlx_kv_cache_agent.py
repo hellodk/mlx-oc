@@ -25,10 +25,11 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from prometheus_client import Gauge, generate_latest, CONTENT_TYPE_LATEST
+from prometheus_client import Counter, Gauge, generate_latest, CONTENT_TYPE_LATEST
 import requests
 
 from mlx_logging import (
@@ -54,6 +55,18 @@ CACHE_RE = re.compile(r"Prompt Cache:\s+(\d+)\s+sequences?,\s+([\d.]+)\s+GB")
 TYPE_RE = re.compile(r"-\s+(\w+):\s+(\d+)\s+sequences?,\s+([\d.]+)\s+GB")
 
 G_UP = Gauge("mlx_kv_agent_up", "1 if the KV cache agent is running")
+C_PARSE_ERRORS = Counter(
+    "mlx_kv_cache_parse_errors_total",
+    "Log lines that looked like cache stats but could not be parsed",
+)
+G_STATS_AVAILABLE = Gauge(
+    "mlx_kv_cache_stats_available",
+    "1 if a valid Prompt Cache block was found in the server log",
+)
+G_LAST_PARSE = Gauge(
+    "mlx_kv_cache_last_parse_timestamp_seconds",
+    "Unix timestamp of the last valid cache-stats parse (0 if never)",
+)
 G_SEQ = Gauge(
     "mlx_kv_cache_sequences",
     "Cached prompt sequences held in the LRU KV cache (last seen in server log)",
@@ -124,6 +137,10 @@ def _read_cache_stats(log_path: str) -> dict:
                     latest = {}
                     latest["total"] = (int(m.group(1)), float(m.group(2)) * gib)
                     continue
+                if "Prompt Cache" in line:
+                    C_PARSE_ERRORS.inc()
+                    debug(f"unparsable cache-stats line: {line.strip()!r}",
+                          component="kv-agent")
                 m = TYPE_RE.search(line)
                 if m:
                     latest[m.group(1)] = (
@@ -132,7 +149,13 @@ def _read_cache_stats(log_path: str) -> dict:
                     )
     except FileNotFoundError:
         debug(f"log file not found yet: {log_path}", component="kv-agent")
+        G_STATS_AVAILABLE.set(0)
         return {}
+    if latest:
+        G_STATS_AVAILABLE.set(1)
+        G_LAST_PARSE.set(time.time())
+    else:
+        G_STATS_AVAILABLE.set(0)
     return latest
 
 

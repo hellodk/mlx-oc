@@ -146,16 +146,20 @@ class StubUpstream(BaseHTTPRequestHandler):
         choice = {"index": 0, "finish_reason": finish, "message": msg}
         if req.get("logprobs"):
             choice["logprobs"] = _logprobs_block(req.get("top_logprobs") or 1)
-        usage = {"prompt_tokens": 5, "completion_tokens": 2,
-                 "total_tokens": 7}
-        if UPSTREAM_MODE.get("cached"):
-            usage["prompt_tokens_details"] = {"cached_tokens": UPSTREAM_MODE["cached"]}
-        body = json.dumps({
+        usage = None
+        if not UPSTREAM_MODE.get("no_usage"):
+            usage = {"prompt_tokens": 5, "completion_tokens": 2,
+                     "total_tokens": 7}
+            if UPSTREAM_MODE.get("cached"):
+                usage["prompt_tokens_details"] = {"cached_tokens": UPSTREAM_MODE["cached"]}
+        response = {
             "id": "chatcmpl-stub", "object": "chat.completion", "created": 1,
             "model": MODEL, "system_fingerprint": "stub",
             "choices": [choice],
-            "usage": usage,
-        }).encode()
+        }
+        if usage is not None:
+            response["usage"] = usage
+        body = json.dumps(response).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -174,6 +178,8 @@ def stack():
     p.Proxy.logprobs_top = 2
     p.Proxy.stream_sample = 0.0
     p.Proxy.low_conf_threshold = 0.5
+    p.Proxy.quality_sample = 1.0
+    p.Proxy.opik_capture_content = False
     p.Proxy.strict_model = False
     p._MODEL_NAME = MODEL
 
@@ -185,11 +191,14 @@ def stack():
     up.shutdown()
 
 
-def post(base, payload, timeout=10):
+def post(base, payload, timeout=10, trace=False):
+    headers = {"Content-Type": "application/json"}
+    if not trace:
+        headers["X-Mlx-Trace"] = "0"
     req = urllib.request.Request(
         base + "/v1/chat/completions",
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "X-Mlx-Trace": "0"},
+        headers=headers,
     )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status, r.headers, r.read()
@@ -215,8 +224,11 @@ def series(text, name):
 @pytest.fixture(autouse=True)
 def reset():
     UPSTREAM_SEEN.clear()
-    UPSTREAM_MODE.update(tool_calls=False, status=200, cached=0, split_utf8=False)
+    UPSTREAM_MODE.update(tool_calls=False, status=200, cached=0, split_utf8=False,
+                         no_usage=False)
     p.Proxy.stream_sample = 0.0
+    p.Proxy.quality_sample = 1.0
+    p.Proxy.opik_capture_content = False
     p.Proxy.logprobs_top = 2
 
 
@@ -611,3 +623,128 @@ def test_entropy_tail_confidence_hist_eval_isolation_and_high_ppl(stack):
     assert series(snap_after, "mlx_confidence_scored_total") == scored_before
     assert series(snap_after, "mlx_output_perplexity") == ppl_before
     assert "mlx_high_perplexity_responses_total" in snap_after
+
+
+class FakeOpik:
+    """Captures trace/span payloads without sending anything off-host."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def trace(self, **kwargs):
+        self.store.setdefault("trace", []).append(kwargs)
+        return self
+
+    def span(self, **kwargs):
+        self.store.setdefault("span", []).append(kwargs)
+        return self
+
+    def update(self, **kwargs):
+        self.store.setdefault("update", []).append(kwargs)
+
+    def end(self, **kwargs):
+        pass
+
+    def log_feedback_score(self, *args, **kwargs):
+        pass
+
+
+def _opik_post(stack, monkeypatch, content):
+    store = {}
+    monkeypatch.setattr(p, "_OPIK", FakeOpik(store))
+    status, _, _ = post(stack, {
+        "model": MODEL,
+        "messages": [{"role": "user", "content": content}],
+    }, trace=True)
+    assert status == 200
+    return store
+
+
+def test_opik_payload_is_redacted_by_default(stack, monkeypatch):
+    store = _opik_post(stack, monkeypatch, "secret prompt value")
+    assert p.Proxy.opik_capture_content is False
+    assert "secret prompt value" not in json.dumps(store.get("trace", []))
+    assert "secret prompt value" not in json.dumps(store.get("span", []))
+    assert "secret prompt value" not in json.dumps(store.get("update", []))
+    assert store["trace"][0]["input"]["messages"][0]["content"] == "[redacted]"
+
+
+def test_opik_content_capture_is_opt_in(stack, monkeypatch):
+    p.Proxy.opik_capture_content = True
+    store = _opik_post(stack, monkeypatch, "secret prompt value")
+    assert "secret prompt value" in json.dumps(store["trace"][0]["input"])
+
+
+def test_token_count_fallback_has_a_counter(stack, monkeypatch):
+    before = series(metrics(stack), "mlx_token_count_fallback_total")
+    UPSTREAM_MODE["no_usage"] = True
+    monkeypatch.setattr(p, "_get_tokenizer_for_model", lambda *a, **k: None)
+    monkeypatch.setattr(p, "_get_chat_template_for_model", lambda *a, **k: None)
+    status, _, _ = post(stack, {
+        "model": MODEL, "messages": [{"role": "user", "content": "hi"}],
+    })
+    assert status == 200
+    assert series(metrics(stack), "mlx_token_count_fallback_total") > before
+
+
+def test_proxy_rejections_have_a_reason_counter(stack):
+    before = series(metrics(stack), "mlx_proxy_reject_total")
+    req = urllib.request.Request(
+        stack + "/v1/chat/completions",
+        data=b"{not json",
+        headers={"Content-Type": "application/json", "X-Mlx-Trace": "0"},
+    )
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(req, timeout=10)
+    assert exc.value.code == 400
+    after = metrics(stack)
+    assert series(after, "mlx_proxy_reject_total") > before
+    assert 'reason="invalid_request_error"' in after
+
+
+def test_proxy_exposes_last_request_timestamp(stack):
+    post(stack, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]})
+    assert series(metrics(stack), "mlx_proxy_last_request_timestamp_seconds") > 0
+
+
+def test_real_scrape_output_and_remote_write_rendering(stack, tmp_path, monkeypatch):
+    """Scrape the live proxy over HTTP and render its vmagent remote_write path."""
+    import sys
+    import yaml
+
+    from prometheus_client.parser import text_string_to_metric_families
+
+    edge_dir = Path(__file__).resolve().parents[1] / "cluster" / "mlx_monitoring_bundle" / "edge"
+    sys.path.insert(0, str(edge_dir))
+    import mlx_monitoring_bundle as mb
+
+    post(stack, {"model": MODEL, "messages": [{"role": "user", "content": "hi"}]})
+    text = metrics(stack)
+    assert "mlx_requests_total" in text
+    assert "mlx_proxy_last_request_timestamp_seconds" in text
+    families = {m.name for m in text_string_to_metric_families(text)}
+    assert "mlx_proxy_last_request_timestamp_seconds" in families
+
+    host, port = stack.rsplit(":", 1)
+    bundle = mb.Bundle({
+        "MLX_DEVICE_ID": "mac-a",
+        "CENTRAL_VICTORIA_METRICS": "127.0.0.1:8428",
+        "PROXY_LISTEN": f"{host}:{port}",
+        "VMAGENT_REMOTE_WRITE_URL": "http://127.0.0.1:8428/api/v1/write",
+        "LOG_DIR": str(tmp_path / "logs"),
+        "PID_DIR": str(tmp_path / "pids"),
+        "EXPORTER_LOG_DIR": str(tmp_path / "logs"),
+    })
+    bundle.vmagent_config_rendered = tmp_path / "vmagent.yml"
+    assert bundle._render_vmagent_config() is True
+    rendered = yaml.safe_load(bundle.vmagent_config_rendered.read_text(encoding="utf8"))
+    proxy_job = next(j for j in rendered["scrape_configs"] if j["job_name"] == "mlx-proxy")
+    assert proxy_job["static_configs"][0]["targets"] == [f"{host}:{port}"]
+
+    cmds = []
+    monkeypatch.setattr(
+        bundle, "_spawn_process",
+        lambda name, cmd, **_kw: cmds.append(cmd) or 12345,
+    )
+    bundle.start_vmagent()
+    assert "http://127.0.0.1:8428/api/v1/write" in cmds[0]

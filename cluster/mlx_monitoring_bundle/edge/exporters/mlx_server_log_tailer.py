@@ -119,6 +119,10 @@ G_DROPPED = Counter(
 G_ERRORS = Counter(
     "mlx_log_tailer_errors_total", "read / export errors",
 )
+C_UNCLASSIFIED = Counter(
+    "mlx_log_tailer_unclassified_total",
+    "lines that matched no known classifier (possible log-format drift)",
+)
 G_POS = Gauge("mlx_log_tailer_file_bytes", "current read offset in server.log")
 G_QUEUE = Gauge("mlx_log_tailer_queue_depth", "lines buffered awaiting export")
 
@@ -142,6 +146,7 @@ def classify(line: str) -> tuple[str, str]:
     for rx, severity, category in CLASSIFIERS:
         if rx.search(line):
             return severity, category
+    C_UNCLASSIFIED.inc()
     return FALLBACK
 
 
